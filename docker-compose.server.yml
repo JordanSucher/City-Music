@@ -9,9 +9,7 @@ services:
     restart: "no"
     environment:
       - NODE_ENV=production
-      # Database
-      - TURSO_DATABASE_URL=${TURSO_DATABASE_URL}
-      - TURSO_AUTH_TOKEN=${TURSO_AUTH_TOKEN}
+      # Database: DATABASE_URL comes from .env (Postgres on this server)
       # Spotify
       - SPOTIFY_CLIENT=${SPOTIFY_CLIENT}
       - SPOTIFY_SECRET=${SPOTIFY_SECRET}
@@ -21,9 +19,9 @@ services:
       - DISPLAY=:99
       # Server optimization
       - DEBIAN_FRONTEND=noninteractive
-    ports:
-      # Expose Chrome debugging port for puppeteer-real-browser
-      - "9222:9222"
+    networks:
+      - default
+      - postgres-net
     volumes:
       # Optional: Mount logs or data directory
       - ./logs:/app/logs
@@ -41,3 +39,8 @@ services:
       - SYS_ADMIN
     # Disable OOM killer for this container
     oom_kill_disable: true
+
+networks:
+  postgres-net:
+    external: true
+    name: gistified-server_default

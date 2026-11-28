@@ -116,7 +116,9 @@ const getTokenFromRefresh = async () => {
             token = data.access_token
             return token
         } catch (e) {
-            console.log(e)
+            // Fail loudly: carrying on without a token turns every later call into a 401.
+            const detail = e.response ? JSON.stringify(e.response.data) : e.message
+            throw new Error(`Spotify token refresh failed: ${detail}. Run: node spotify-reauth.js`)
         }
     }
 
