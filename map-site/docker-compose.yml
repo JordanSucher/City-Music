@@ -14,6 +14,10 @@ services:
       - ../prisma:/app/prisma
       - ../spotify.js:/app/spotify.js
       - ../.env:/app/.env
+      # The page is served from here, so edits to it go live without a rebuild
+      - ./public:/app/public:ro
+      # Saved preview clips, kept across restarts
+      - ./data:/app/data
     restart: unless-stopped
     networks:
       - default

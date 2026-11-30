@@ -20,6 +20,23 @@ let cache = { at: 0, body: null };
 const PREVIEW_TTL_MS = 12 * 60 * 60 * 1000;
 const previews = new Map(); // spotify_id -> { at, name, tracks: [{ title, url }] }
 
+// Saved to disk (a mounted folder), so a restart doesn't mean re-reading every
+// artist page before previews come back
+const fs = require('fs');
+const PREVIEW_FILE = path.join(__dirname, 'data', 'previews.json');
+try {
+  Object.entries(JSON.parse(fs.readFileSync(PREVIEW_FILE, 'utf8'))).forEach(([id, p]) => previews.set(id, p));
+  console.log(`Loaded ${previews.size} saved previews`);
+} catch { /* first run */ }
+function savePreviews() {
+  try {
+    fs.mkdirSync(path.dirname(PREVIEW_FILE), { recursive: true });
+    fs.writeFileSync(PREVIEW_FILE, JSON.stringify(Object.fromEntries(previews)));
+  } catch (e) {
+    console.warn('Could not save previews:', e.message);
+  }
+}
+
 const nameKey = (n) => String(n || '')
   .toLowerCase()
   .replace(/\(.*?\)/g, ' ')
@@ -28,13 +45,16 @@ const nameKey = (n) => String(n || '')
   .replace(/^the\s+/, '')
   .replace(/[^a-z0-9]/g, '');
 
+// Same rule as matchScore in ../spotify.js: the same name, or a billing that
+// starts with the other's name ("Fonville x Fribush" for Fonville). "Silvera" is not "Silver".
+const BILLING_JOINER = /^(\s+(x|&|and|with|feat\.?|featuring|ft\.?|\+|\/|presents|plays)\s|'s\s|,\s)/i;
 function sameArtist(bandName, spotifyName) {
+  const band = String(bandName || '').trim().toLowerCase(), artist = String(spotifyName || '').trim().toLowerCase();
   const a = nameKey(bandName), b = nameKey(spotifyName);
   if (!a || !b) return false;
-  if (a === b) return true;
-  // "Fonville x Fribush" vs "Fonville", "Fergie Baby" vs "Fergie Baby Band"
-  const [short, long] = a.length < b.length ? [a, b] : [b, a];
-  return short.length >= 5 && long.startsWith(short);
+  if (band === artist || a === b) return true;
+  const billing = (long, short) => short.length >= 4 && long.startsWith(short) && BILLING_JOINER.test(long.slice(short.length));
+  return billing(band, artist) || billing(artist, band);
 }
 
 async function fetchPreviews(spotifyId) {
@@ -78,7 +98,10 @@ async function warmPreviews() {
       }
       await new Promise(r => setTimeout(r, 250)); // stay gentle
     }
-    if (due.length) console.log(`Previews: looked up ${due.length} artists, ${found} with clips`);
+    if (due.length) {
+      console.log(`Previews: looked up ${due.length} artists, ${found} with clips`);
+      savePreviews();
+    }
   } catch (e) {
     console.error('Preview warm-up failed:', e.message);
   } finally {
