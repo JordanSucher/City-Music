@@ -1,0 +1,6 @@
+# Caddy fetches and renews the HTTPS certificate for each address below on its
+# own (Let's Encrypt). Plain http:// requests are redirected to https://.
+shows.jordansucher.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:3001
+}
