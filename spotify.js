@@ -124,46 +124,61 @@ const getTokenFromRefresh = async () => {
 
 
 // get the artist ID
-//we want response.artists.items[0].id
+//
+// Spotify's search is fuzzy: its first result for a band is often someone else
+// (for "Tyty" it returns Early Worm, a band on the same bill; for an author
+// reading at 92NY, a musician with a similar name). So only accept an artist
+// whose name actually matches the band, and store nothing rather than a guess.
+
+const nameKey = (n) => String(n || '')
+    .toLowerCase()
+    .replace(/\(.*?\)/g, ' ')                   // "Paul Muldoon (host)"
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '') // accents
+    .replace(/&/g, 'and')
+    .replace(/^the\s+/, '')
+    .replace(/[^a-z0-9]/g, '');
+
+// A billing that names the artist first: "Fonville x Fribush", "Jason Bonham's
+// Led Zeppelin Evening", "Sam & the Band"
+const BILLING_JOINER = /^(\s+(x|&|and|with|feat\.?|featuring|ft\.?|\+|\/|presents|plays)\s|'s\s|,\s)/i;
+
+// 3 = same name ignoring case, 2 = same ignoring spacing and punctuation,
+// 1 = one is a billing that starts with the other's name ("Fonville x Fribush"
+// for Fonville, "Sylvana Joyce & the Moment" for Sylvana Joyce), 0 = no match.
+// "Silvera" is not "Silver", and "Falco the Owl" is not "Falco".
+const matchScore = (bandName, artistName) => {
+    const band = String(bandName).trim().toLowerCase(), artist = String(artistName).trim().toLowerCase();
+    if (band === artist) return 3;
+    const a = nameKey(bandName), b = nameKey(artistName);
+    if (!a || !b) return 0;
+    if (a === b) return 2;
+    const billing = (long, short) => short.length >= 4 && long.startsWith(short) && BILLING_JOINER.test(long.slice(short.length));
+    return billing(band, artist) || billing(artist, band) ? 1 : 0;
+};
+
+const bestArtistMatch = (bandName, artists) => artists
+    .map(a => ({ artist: a, score: matchScore(bandName, a.name) }))
+    .filter(m => m.score > 0)
+    .sort((x, y) => y.score - x.score || (y.artist.popularity || 0) - (x.artist.popularity || 0))[0]?.artist;
+
+const findArtist = async (bandName, token) => {
+    const searchURL = `https://api.spotify.com/v1/search?q=${encodeURIComponent(bandName)}&type=artist&limit=10`;
+    const { data } = await axios.get(searchURL, { headers: { Authorization: `Bearer ${token}` } });
+    return bestArtistMatch(bandName, data.artists?.items || []);
+};
 
 const getId = async (bandName, token, band) => {
-    let artistName = bandName.replaceAll(" ", "+");
-    let searchURL = `https://api.spotify.com/v1/search?q=${artistName}&type=artist`;
-
     try {
-        const { data } = await axios.get(searchURL, {
-            headers: {
-                Authorization: `Bearer ${token}`
-            }
-        });
-
-        console.log("data", data)
-
-        if (data.artists.items.length > 0) {
-            try {
-                console.log(`Upserting ${bandName}`);
-                console.log(data.artists.items[0].id);
-                const updatedBand = await prisma.band.upsert({
-                    where: {
-                        id: band.id // Assuming 'id' is the unique identifier for 'Band'
-                    },
-                    update: {
-                        spotify_id: data.artists.items[0].id
-                    },
-                    create: {
-                        name: bandName,
-                        spotify_id: data.artists.items[0].id
-                    }
-                });
-                return data.artists.items[0].id;
-            } catch (e) {
-                console.error(`Error updating band: ${bandName}`, e);
-            }
-        } else {
-            console.log(`No artists found for ${bandName}`);
+        const artist = await findArtist(bandName, token);
+        if (!artist) {
+            console.log(`No Spotify artist named like ${bandName}`);
+            return undefined;
         }
+        console.log(`Matched ${bandName} -> ${artist.name} (${artist.id})`);
+        await prisma.band.update({ where: { id: band.id }, data: { spotify_id: artist.id } });
+        return artist.id;
     } catch (e) {
-        console.error(`Error fetching Spotify data for ${bandName}`, e);
+        console.error(`Error fetching Spotify data for ${bandName}`, e.message);
     }
 };
 
@@ -446,6 +461,10 @@ async function retrySpotifyRequest(token, playlistId, body, retries = 5) {
 
 
 module.exports = {
+    findArtist,
+    matchScore,
+    getTopTracks,
+    insertTracks,
     updateTracksDb,
     clearPlaylist,
     updatePlaylist,
