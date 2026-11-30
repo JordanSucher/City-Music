@@ -62,6 +62,16 @@
     .band .icon { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--line); font-size: 9px; color: var(--text); }
     .band:hover .icon, .band[aria-pressed="true"] .icon { background: var(--accent); color: var(--accent-ink); }
     .band:first-child { font-size: 16px; }
+    .band.playing .icon { background: var(--accent); color: var(--accent-ink); }
+    .band.playing .icon::before { content: ''; width: 8px; height: 8px; border-radius: 1px; background: currentColor; animation: pulse .9s ease-in-out infinite alternate; }
+    .band.playing .icon span { display: none; }
+    @keyframes pulse { from { transform: scale(.55); } to { transform: scale(1); } }
+    #now { display: none; align-items: center; gap: 10px; padding: 10px 20px; border-top: 1px solid var(--line); background: #1b1b20; font-size: 13px; }
+    #now.on { display: flex; }
+    #now .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+    #now .txt b { color: var(--text); }
+    #now button { color: var(--muted); font-size: 13px; }
+    #now button:hover { color: var(--accent); }
     .meta { display: flex; gap: 14px; margin-top: 8px; font-size: 13px; }
     .meta a { color: var(--muted); text-decoration: none; }
     .meta a:hover { color: var(--accent); }
@@ -101,6 +111,7 @@
       </div>
       <p id="summary">Loading shows…</p>
       <ol id="list"></ol>
+      <div id="now" role="status" aria-live="polite"><span class="txt"></span><button id="stop" hidden>Stop</button></div>
     </aside>
     <main id="map" aria-label="Map of venues"></main>
   </div>
@@ -224,8 +235,8 @@
         <div>
           <button class="venue" data-venue="${esc(s.venue)}">${esc(s.venue)}</button>
           <ul class="bands">${s.bands.map(b => b.spotify_id
-            ? `<li><button class="band" data-show="${s.id}" data-artist="${esc(b.spotify_id)}" aria-pressed="${state.playing && state.playing.show === s.id && state.playing.artist === b.spotify_id}" title="Listen to ${esc(b.name)}"><span class="icon">▶</span>${esc(b.name)}</button></li>`
-            : `<li><a class="band" href="https://open.spotify.com/search/${encodeURIComponent(b.name)}" target="_blank" rel="noopener" style="text-decoration:none"><span class="icon">↗</span>${esc(b.name)}</a></li>`
+            ? `<li><button class="band" data-show="${s.id}" data-artist="${esc(b.spotify_id)}" data-name="${esc(b.name)}" ${b.previews?.length ? 'data-preview' : ''} aria-pressed="${state.playing && state.playing.show === s.id && state.playing.artist === b.spotify_id}" title="${b.previews?.length ? (canHover ? 'Hover to hear a preview, click for the Spotify player' : 'Tap to hear a preview') : 'Open the Spotify player'}"><span class="icon"><span>▶</span></span>${esc(b.name)}</button></li>`
+            : `<li><a class="band" href="https://open.spotify.com/search/${encodeURIComponent(b.name)}" target="_blank" rel="noopener" style="text-decoration:none" title="Not matched on Spotify: search for it"><span class="icon"><span>↗</span></span>${esc(b.name)}</a></li>`
           ).join('')}</ul>
           <div class="meta">${s.ticket_url ? `<a href="${esc(s.ticket_url)}" target="_blank" rel="noopener">Tickets ↗</a>` : ''}</div>
         </div>
@@ -239,6 +250,7 @@
   // Markers and camera moves work before the map style finishes loading, so
   // nothing here waits on the map
   function render({ fit = false } = {}) {
+    stopPreview();
     const dayShows = renderList();
     renderMarkers(dayShows, fit);
     syncUrl();
@@ -269,6 +281,66 @@
     if (m) map.easeTo({ center: [m.lng, m.lat], zoom: Math.max(map.getZoom(), 13), duration: 500 });
   }
 
+  // --- Hover previews ---------------------------------------------------------
+  // Browsers only allow sound after the first click or tap on the page.
+  const canHover = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const previewsByArtist = new Map();
+  const audio = new Audio();
+  audio.preload = 'none';
+  const now = document.getElementById('now');
+  const stopBtn = document.getElementById('stop');
+  let playingBtn = null, hoverTimer = null, nextTrack = {};
+
+  function setNow(html, showStop) {
+    now.querySelector('.txt').innerHTML = html;
+    now.classList.toggle('on', !!html);
+    stopBtn.hidden = !showStop;
+  }
+
+  function playPreview(btn) {
+    const tracks = previewsByArtist.get(btn.dataset.artist);
+    if (!tracks?.length) return;
+    // Each hover plays the band's next top track
+    const i = (nextTrack[btn.dataset.artist] || 0) % tracks.length;
+    nextTrack[btn.dataset.artist] = i + 1;
+    stopPreview();
+    audio.src = tracks[i].url;
+    audio.currentTime = 0;
+    audio.play().then(() => {
+      playingBtn = btn;
+      btn.classList.add('playing');
+      setNow(`♪ <b>${esc(btn.dataset.name)}</b> · ${esc(tracks[i].title)}`, true);
+    }).catch(() => {
+      setNow(canHover ? 'Click anywhere once to turn on hover previews' : 'Tap again to play', false);
+    });
+  }
+
+  function stopPreview() {
+    audio.pause();
+    if (playingBtn) playingBtn.classList.remove('playing');
+    if (playingBtn) setNow('', false);
+    playingBtn = null;
+  }
+
+  audio.addEventListener('ended', stopPreview);
+  stopBtn.addEventListener('click', stopPreview);
+
+  if (canHover) {
+    els.list.addEventListener('mouseover', (e) => {
+      const btn = e.target.closest('.band[data-preview]');
+      if (!btn || btn === playingBtn) return;
+      clearTimeout(hoverTimer);
+      // A short delay, so moving the mouse across the list doesn't blast clips
+      hoverTimer = setTimeout(() => playPreview(btn), 180);
+    });
+    els.list.addEventListener('mouseout', (e) => {
+      const btn = e.target.closest('.band[data-preview]');
+      if (!btn || btn.contains(e.relatedTarget)) return;
+      clearTimeout(hoverTimer);
+      if (btn === playingBtn) stopPreview();
+    });
+  }
+
   // Events
   els.days.addEventListener('click', (e) => {
     const btn = e.target.closest('.day');
@@ -291,7 +363,10 @@
 
   els.list.addEventListener('click', (e) => {
     const band = e.target.closest('button.band');
-    if (band) return openPlayer(Number(band.dataset.show), band.dataset.artist);
+    if (band && !canHover && band.hasAttribute('data-preview')) {
+      return band === playingBtn ? stopPreview() : playPreview(band);
+    }
+    if (band) { clearTimeout(hoverTimer); stopPreview(); return openPlayer(Number(band.dataset.show), band.dataset.artist); }
     const venue = e.target.closest('.venue');
     if (venue) return selectVenue(venue.dataset.venue);
   });
@@ -313,6 +388,7 @@
         .map(s => ({ ...s, night: nightOf(s.date) }))
         .filter(s => s.night >= tonight);
       state.days = [...new Set(state.shows.map(s => s.night))].sort();
+      state.shows.forEach(s => s.bands.forEach(b => { if (b.previews?.length) previewsByArtist.set(b.spotify_id, b.previews); }));
       if (data.playlist_url) { els.playlist.href = data.playlist_url; els.playlist.hidden = false; }
 
       if (!state.days.length) {
