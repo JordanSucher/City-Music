@@ -1,1052 +1,335 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>NYC Music Venues</title>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <style>
-        body {
-            margin: 0;
-            padding: 0;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: #1a1a1a;
-            color: #fff;
-        }
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NYC Shows</title>
+  <meta name="description" content="Every small and mid-size show in New York this week, on a map, with a listen button for every band.">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    :root {
+      --bg: #101013;
+      --panel: #16161a;
+      --line: #26262c;
+      --text: #ececf1;
+      --muted: #8d8d99;
+      --accent: #ffcf3f;
+      --accent-ink: #1a1400;
+      --hover: #1e1e24;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+    button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+    a { color: inherit; }
 
-        #map {
-            height: 100vh;
-            width: 100%;
-        }
+    #app { display: grid; grid-template-columns: 420px minmax(0, 1fr); height: 100vh; height: 100dvh; }
+    #panel { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); border-right: 1px solid var(--line); }
+    #map { min-height: 0; }
 
-        .venue-popup {
-            background: #2a2a2a;
-            border-radius: 8px;
-            padding: 15px;
-            min-width: 280px;
-            color: #fff;
-        }
+    header { padding: 18px 20px 6px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+    #playlist { font-size: 13px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+    #playlist:hover { color: var(--accent); }
 
-        .leaflet-popup-content-wrapper {
-            transform-origin: center top !important;
-            border: none !important;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3) !important;
-        }
+    #days { display: flex; gap: 6px; overflow-x: auto; padding: 10px 20px; scrollbar-width: none; }
+    #days::-webkit-scrollbar { display: none; }
+    .day { flex: none; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line); text-align: left; line-height: 1.15; }
+    .day b { display: block; font-size: 14px; font-weight: 600; }
+    .day span { font-size: 12px; color: var(--muted); }
+    .day:hover { background: var(--hover); }
+    .day[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .day[aria-selected="true"] span { color: var(--accent-ink); opacity: .75; }
 
-        .leaflet-popup-tip {
-            display: none !important;
-        }
+    .filters { display: flex; gap: 8px; padding: 4px 20px 8px; }
+    #q { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 12px; font: inherit; font-size: 14px; }
+    #q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+    #venue-chip { display: none; align-items: center; gap: 6px; max-width: 55%; padding: 0 10px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; }
+    #venue-chip.on { display: flex; }
+    #venue-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-        .venue-name {
-            font-size: 18px;
-            font-weight: bold;
-            margin-bottom: 8px;
-            color: #1db954;
-        }
+    #summary { margin: 0; padding: 4px 20px 10px; font-size: 13px; color: var(--muted); }
+    #list { list-style: none; margin: 0; padding: 0 0 24px; overflow-y: auto; flex: 1; min-height: 0; }
 
-        .show-info {
-            margin-bottom: 10px;
-        }
+    .show { display: grid; grid-template-columns: 64px 1fr; gap: 0 12px; padding: 14px 20px; border-top: 1px solid var(--line); }
+    .show.hl { background: var(--hover); }
+    .when { font-size: 13px; font-weight: 600; color: var(--accent); padding-top: 2px; font-variant-numeric: tabular-nums; }
+    .venue { display: block; font-size: 13px; color: var(--muted); text-align: left; margin-bottom: 6px; }
+    .venue:hover { color: var(--text); text-decoration: underline; }
+    .bands { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+    .band { display: inline-flex; align-items: center; gap: 8px; text-align: left; font-size: 15px; font-weight: 600; line-height: 1.3; }
+    .band .icon { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--line); font-size: 9px; color: var(--text); }
+    .band:hover .icon, .band[aria-pressed="true"] .icon { background: var(--accent); color: var(--accent-ink); }
+    .band:first-child { font-size: 16px; }
+    .meta { display: flex; gap: 14px; margin-top: 8px; font-size: 13px; }
+    .meta a { color: var(--muted); text-decoration: none; }
+    .meta a:hover { color: var(--accent); }
+    .player { grid-column: 2; margin-top: 10px; }
+    .player iframe { width: 100%; height: 152px; border: 0; border-radius: 12px; display: block; }
 
-        .show-date {
-            font-weight: 600;
-            color: #ff6b6b;
-        }
+    .empty { padding: 40px 20px; color: var(--muted); font-size: 14px; text-align: center; }
 
-        .bands {
-            margin-top: 8px;
-        }
+    .pin { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; background: #2b2b33; border: 2px solid var(--text); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.5); transition: transform .12s; }
+    .pin:hover, .pin.hl { transform: scale(1.18); background: var(--accent); color: var(--accent-ink); border-color: var(--accent); z-index: 2; }
+    .pin.sel { background: var(--accent); color: var(--accent-ink); border-color: #fff; transform: scale(1.25); }
+    .pin.dim { opacity: .35; }
+    .maplibregl-popup-content { background: var(--panel); color: var(--text); border-radius: 10px; padding: 8px 12px; font-size: 13px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+    .maplibregl-popup-tip { border-top-color: var(--panel) !important; border-bottom-color: var(--panel) !important; }
 
-        .band {
-            display: inline-block;
-            background: #333;
-            padding: 4px 8px;
-            margin: 2px;
-            border-radius: 12px;
-            font-size: 12px;
-            cursor: pointer;
-            transition: background-color 0.2s;
-            text-decoration: none;
-            color: inherit;
-        }
-
-        .band:hover {
-            background: #1db954;
-            color: white;
-            text-decoration: none;
-        }
-
-        .music-player {
-            display: none;
-        }
-
-        .play-button {
-            background: #1db954;
-            border: none;
-            color: white;
-            padding: 8px 16px;
-            border-radius: 20px;
-            cursor: pointer;
-            font-size: 12px;
-            margin-right: 8px;
-        }
-
-        .play-button:hover {
-            background: #1ed760;
-        }
-
-        .now-playing {
-            font-size: 11px;
-            color: #888;
-            margin-top: 8px;
-            pointer-events: none;
-        }
-
-        .loading {
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            background: #333;
-            padding: 10px 15px;
-            border-radius: 5px;
-            z-index: 1000;
-        }
-
-        .start-screen {
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            backdrop-filter: blur(8px);
-            -webkit-backdrop-filter: blur(8px);
-            background: rgba(26, 26, 26, 0.8);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            z-index: 2000;
-            cursor: grab;
-        }
-
-        .start-screen:active {
-            cursor: grabbing;
-        }
-
-        .start-content {
-            text-align: center;
-            color: white;
-            position: relative;
-        }
-
-        .direction-rose {
-            width: 120px;
-            height: 120px;
-            margin: 0 auto 30px;
-            position: relative;
-            border: 2px solid #1db954;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            background: rgba(29, 185, 84, 0.1);
-            animation: glow 2s ease-in-out infinite alternate;
-        }
-
-        .direction-rose::before {
-            content: '⊕';
-            font-size: 48px;
-            color: #1db954;
-            font-weight: bold;
-        }
-
-
-        @keyframes glow {
-            from { box-shadow: 0 0 10px rgba(29, 185, 84, 0.3); }
-            to { box-shadow: 0 0 20px rgba(29, 185, 84, 0.6); }
-        }
-
-        .start-instruction {
-            font-size: 1.1em;
-            margin-bottom: 0;
-            color: #ccc;
-            font-weight: 300;
-        }
-
-        .date-selector {
-            position: fixed;
-            top: 20px;
-            left: 120px;
-            background: rgba(42, 42, 42, 0.9);
-            padding: 10px 15px;
-            border-radius: 5px;
-            z-index: 1001;
-            color: white;
-        }
-
-        .date-selector select {
-            margin-left: 10px;
-            background: #333;
-            color: white;
-            border: 1px solid #555;
-            border-radius: 3px;
-            padding: 5px;
-            outline: none;
-        }
-
-        .venue-link {
-            color: #1db954;
-            text-decoration: none;
-            cursor: pointer;
-            transition: color 0.2s;
-        }
-
-        .venue-link:hover {
-            color: #1ed760;
-            text-decoration: underline;
-        }
-
-        .date-nav {
-            position: fixed;
-            bottom: 20px;
-            left: 20px;
-            display: none;
-            z-index: 1001;
-            gap: 8px;
-            transition: transform 0.3s ease-in-out;
-        }
-
-        .date-nav.footer-visible {
-            transform: translateY(-120px);
-        }
-
-        .date-nav button {
-            background: rgba(42, 42, 42, 0.9);
-            border: 1px solid #555;
-            color: white;
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-            cursor: pointer;
-            font-size: 14px;
-            font-weight: normal;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.2s;
-            line-height: 40px;
-            font-family: monospace;
-            padding: 0;
-            margin: 0;
-            box-sizing: border-box;
-            vertical-align: middle;
-            outline: none;
-        }
-
-        .date-nav button:hover {
-            background: #1db954;
-            border-color: #1db954;
-        }
-
-        .date-nav button:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-
-        .date-nav button:disabled:hover {
-            background: rgba(42, 42, 42, 0.9);
-            border-color: #555;
-        }
-
-        .location-nav {
-            position: fixed;
-            bottom: 20px;
-            right: 20px;
-            display: none;
-            z-index: 1001;
-            transition: transform 0.3s ease-in-out;
-        }
-
-        .location-nav.footer-visible {
-            transform: translateY(-120px);
-        }
-
-        .location-nav button {
-            background: rgba(42, 42, 42, 0.9);
-            border: 1px solid #555;
-            color: white;
-            width: 40px;
-            height: 40px;
-            border-radius: 20px;
-            cursor: pointer;
-            font-size: 16px;
-            font-weight: normal;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.2s;
-            line-height: 40px;
-            font-family: monospace;
-            padding: 0;
-            margin: 0;
-            box-sizing: border-box;
-            vertical-align: middle;
-            outline: none;
-        }
-
-        .location-nav button:hover {
-            background: #1db954;
-            border-color: #1db954;
-        }
-
-        .location-nav button:disabled {
-            opacity: 0.5;
-            cursor: not-allowed;
-        }
-
-        .location-nav button:disabled:hover {
-            background: rgba(42, 42, 42, 0.9);
-            border-color: #555;
-        }
-
-        .show-footer {
-            position: fixed;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            background: #2a2a2a;
-            border-top: 1px solid #555;
-            padding: 15px 20px;
-            z-index: 1000;
-            max-height: 40vh;
-            overflow-y: auto;
-            transform: translateY(100%);
-            transition: transform 0.3s ease-in-out;
-            box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.3);
-        }
-
-        .show-footer.visible {
-            transform: translateY(0);
-        }
-
-        .footer-venue-name {
-            font-size: 18px;
-            font-weight: bold;
-            color: #1db954;
-            margin-bottom: 8px;
-        }
-
-        .footer-show-date {
-            font-weight: 600;
-            color: #ff6b6b;
-            margin-bottom: 10px;
-        }
-
-        .footer-bands {
-            margin-top: 10px;
-        }
-
-        .footer-close {
-            position: absolute;
-            top: 10px;
-            right: 15px;
-            background: none;
-            border: none;
-            color: #888;
-            font-size: 20px;
-            cursor: pointer;
-            padding: 5px;
-            line-height: 1;
-        }
-
-        .footer-close:hover {
-            color: #fff;
-        }
-
-        .user-location {
-            width: 16px;
-            height: 16px;
-            background: #4285f4;
-            border: 3px solid #ffffff;
-            border-radius: 50%;
-            box-shadow: 0 2px 8px rgba(66, 133, 244, 0.3);
-            animation: pulse-location 2s ease-in-out infinite;
-        }
-
-        @keyframes pulse-location {
-            0% { transform: scale(1); }
-            50% { transform: scale(1.1); }
-            100% { transform: scale(1); }
-        }
-
-        /* Mobile optimizations */
-        @media (max-width: 768px) {
-            .venue-popup {
-                min-width: 250px;
-                font-size: 14px;
-            }
-
-            .date-selector {
-                left: 10px;
-                top: 10px;
-                font-size: 14px;
-                padding: 8px 12px;
-            }
-
-            .date-selector select {
-                padding: 6px;
-                font-size: 14px;
-                outline: none;
-            }
-
-            .band {
-                padding: 8px 12px;
-                margin: 3px;
-                font-size: 13px;
-                min-height: auto; /* Remove fixed height */
-                display: inline-block; /* Back to normal flow */
-                line-height: 1.3;
-            }
-
-            .venue-name {
-                font-size: 16px;
-                line-height: 1.4;
-            }
-
-            .show-footer {
-                padding: 15px;
-                max-height: 50vh;
-            }
-
-            .date-nav {
-                bottom: 20px;
-            }
-        }
-    </style>
+    @media (max-width: 760px) {
+      #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 40vh 1fr; grid-template-rows: 40dvh 1fr; }
+      #map { grid-row: 1; }
+      #panel { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
+      header { padding-top: 14px; }
+      .show { padding: 12px 16px; grid-template-columns: 58px 1fr; }
+      #days, .filters, #summary { padding-left: 16px; padding-right: 16px; }
+    }
+  </style>
 </head>
 <body>
-    <div id="start-screen" class="start-screen">
-        <div class="start-content">
-            <div class="direction-rose"></div>
-            <div class="start-instruction">Click anywhere to explore</div>
+  <div id="app">
+    <aside id="panel">
+      <header>
+        <h1>NYC Shows</h1>
+        <a id="playlist" target="_blank" rel="noopener" hidden>Shit Patrol playlist ↗</a>
+      </header>
+      <nav id="days" role="tablist" aria-label="Day"></nav>
+      <div class="filters">
+        <input id="q" type="search" placeholder="Search bands or venues" autocomplete="off" aria-label="Search bands or venues">
+        <button id="venue-chip" title="Show every venue"><span></span>✕</button>
+      </div>
+      <p id="summary">Loading shows…</p>
+      <ol id="list"></ol>
+    </aside>
+    <main id="map" aria-label="Map of venues"></main>
+  </div>
+
+  <script>
+  const TZ = 'America/New_York';
+  // Shows that start before 5 AM belong to the previous night
+  const NIGHT_SHIFT_MS = 5 * 60 * 60 * 1000;
+  const dayKeyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+  const weekdayFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' });
+  const monthDayFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+
+  const nightOf = (d) => dayKeyFmt.format(new Date(new Date(d).getTime() - NIGHT_SHIFT_MS));
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = (s) => String(s || '').toLowerCase();
+
+  const els = {
+    days: document.getElementById('days'), list: document.getElementById('list'),
+    summary: document.getElementById('summary'), q: document.getElementById('q'),
+    chip: document.getElementById('venue-chip'), playlist: document.getElementById('playlist'),
+  };
+
+  const params = new URLSearchParams(location.search);
+  const state = { shows: [], days: [], day: params.get('day'), venue: params.get('venue'), q: '', playing: null };
+  const markers = new Map(); // venue name -> { marker, el, count }
+
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/dark',
+    center: [-73.965, 40.715], zoom: 11.6,
+    attributionControl: { compact: true },
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 16 });
+
+  function dayLabel(key, i) {
+    const d = new Date(key + 'T12:00:00Z');
+    if (i === 0 && key === nightOf(Date.now())) return 'Tonight';
+    if (i === 1 && state.days[0] === nightOf(Date.now())) return 'Tomorrow';
+    return weekdayFmt.format(d);
+  }
+
+  function matchesQuery(show) {
+    if (!state.q) return true;
+    const q = norm(state.q);
+    return norm(show.venue).includes(q) || show.bands.some(b => norm(b.name).includes(q));
+  }
+
+  function syncUrl() {
+    const p = new URLSearchParams();
+    if (state.day && state.day !== state.days[0]) p.set('day', state.day);
+    if (state.venue) p.set('venue', state.venue);
+    history.replaceState(null, '', p.toString() ? '?' + p : location.pathname);
+  }
+
+  function renderDays() {
+    const counts = {};
+    state.shows.forEach(s => { counts[s.night] = (counts[s.night] || 0) + 1; });
+    els.days.innerHTML = state.days.map((key, i) => `
+      <button class="day" role="tab" data-day="${key}" aria-selected="${key === state.day}">
+        <b>${esc(dayLabel(key, i))}</b><span>${esc(monthDayFmt.format(new Date(key + 'T12:00:00Z')))} · ${counts[key]}</span>
+      </button>`).join('');
+    els.days.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function renderMarkers(dayShows, fit) {
+    markers.forEach(m => m.marker.remove());
+    markers.clear();
+    const byVenue = new Map();
+    dayShows.forEach(s => {
+      if (!byVenue.has(s.venue)) byVenue.set(s.venue, { lat: s.lat, lng: s.lng, count: 0 });
+      byVenue.get(s.venue).count++;
+    });
+    byVenue.forEach((v, name) => {
+      const el = document.createElement('button');
+      el.className = 'pin';
+      el.textContent = v.count;
+      el.setAttribute('aria-label', `${name}, ${v.count} show${v.count > 1 ? 's' : ''}`);
+      el.addEventListener('click', (e) => { e.stopPropagation(); selectVenue(state.venue === name ? null : name); });
+      el.addEventListener('mouseenter', () => hoverPopup.setLngLat([v.lng, v.lat]).setHTML(esc(name)).addTo(map));
+      el.addEventListener('mouseleave', () => hoverPopup.remove());
+      const marker = new maplibregl.Marker({ element: el }).setLngLat([v.lng, v.lat]).addTo(map);
+      markers.set(name, { marker, el, lat: v.lat, lng: v.lng });
+    });
+    if (fit && byVenue.size) {
+      const b = new maplibregl.LngLatBounds();
+      byVenue.forEach(v => b.extend([v.lng, v.lat]));
+      map.fitBounds(b, { padding: 60, maxZoom: 13.5, duration: 600 });
+    }
+    paintMarkers();
+  }
+
+  function paintMarkers() {
+    markers.forEach((m, name) => {
+      m.el.classList.toggle('sel', name === state.venue);
+      m.el.classList.toggle('dim', !!state.venue && name !== state.venue);
+    });
+  }
+
+  function renderList() {
+    const dayShows = state.shows.filter(s => s.night === state.day && matchesQuery(s));
+    const shown = state.venue ? dayShows.filter(s => s.venue === state.venue) : dayShows;
+
+    els.chip.classList.toggle('on', !!state.venue);
+    els.chip.querySelector('span').textContent = state.venue || '';
+
+    const venues = new Set(shown.map(s => s.venue)).size;
+    els.summary.textContent = shown.length
+      ? `${shown.length} show${shown.length > 1 ? 's' : ''} at ${venues} venue${venues > 1 ? 's' : ''}${state.q ? ` matching “${state.q}”` : ''}`
+      : '';
+
+    if (!shown.length) {
+      els.list.innerHTML = `<li class="empty">${state.q ? `Nothing matches “${esc(state.q)}” on this day.` : 'No shows listed for this day yet.'}</li>`;
+      return dayShows;
+    }
+
+    els.list.innerHTML = shown.map(s => `
+      <li class="show" data-id="${s.id}" data-venue="${esc(s.venue)}">
+        <div class="when">${esc(timeFmt.format(new Date(s.date)))}</div>
+        <div>
+          <button class="venue" data-venue="${esc(s.venue)}">${esc(s.venue)}</button>
+          <ul class="bands">${s.bands.map(b => b.spotify_id
+            ? `<li><button class="band" data-show="${s.id}" data-artist="${esc(b.spotify_id)}" aria-pressed="${state.playing && state.playing.show === s.id && state.playing.artist === b.spotify_id}" title="Listen to ${esc(b.name)}"><span class="icon">▶</span>${esc(b.name)}</button></li>`
+            : `<li><a class="band" href="https://open.spotify.com/search/${encodeURIComponent(b.name)}" target="_blank" rel="noopener" style="text-decoration:none"><span class="icon">↗</span>${esc(b.name)}</a></li>`
+          ).join('')}</ul>
+          <div class="meta">${s.ticket_url ? `<a href="${esc(s.ticket_url)}" target="_blank" rel="noopener">Tickets ↗</a>` : ''}</div>
         </div>
-    </div>
-    <div id="date-selector" class="date-selector" style="display: none;">
-        <label for="date-select">Show date:</label>
-        <select id="date-select">
-        </select>
-    </div>
-    <div id="date-nav" class="date-nav" style="display: none;">
-        <button id="prev-date" title="Previous day">←</button>
-        <button id="next-date" title="Next day">→</button>
-    </div>
-    <div id="location-nav" class="location-nav" style="display: none;">
-        <button id="goto-location" title="Go to your location">⊙</button>
-    </div>
-    <div id="map"></div>
-    <div id="loading" class="loading" style="display: none;">Loading venues...</div>
-
-    <div id="show-footer" class="show-footer">
-        <button id="footer-close" class="footer-close">×</button>
-        <div id="footer-content">
-            <!-- Show details will be loaded here -->
-        </div>
-    </div>
-
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script>
-        let map;
-        let currentAudio = null;
-        let activeMarker = null;
-        let userLocationMarker = null;
-
-        // Detect mobile devices
-        function isMobile() {
-            return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) ||
-                   ('ontouchstart' in window) ||
-                   (window.innerWidth <= 768);
-        }
-
-        // Initialize map centered on NYC
-        function initMap() {
-            map = L.map('map', {
-                tap: true,  // Enable tap for mobile
-                tapTolerance: 15,  // Increase touch tolerance
-                zoomControl: !isMobile()  // Disable zoom buttons on mobile
-            }).setView([40.7128, -74.0060], 12);
-
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-                attribution: '© OpenStreetMap contributors © CARTO',
-                subdomains: 'abcd',
-                maxZoom: 19
-            }).addTo(map);
-
-            // Add double-tap drag zoom for mobile
-            if (isMobile()) {
-                addDoubleTapDragZoom();
-            }
-
-            // Close footer when clicking on map (mobile friendly)
-            map.on('click', function() {
-                closeFooterAndResetMarker();
-            });
-
-            // Add user location
-            addUserLocation();
-        }
-
-        // Add user's current location as a blue dot
-        function addUserLocation() {
-            if (!navigator.geolocation) {
-                console.log('Geolocation not supported');
-                return;
-            }
-
-            navigator.geolocation.getCurrentPosition(
-                function(position) {
-                    const lat = position.coords.latitude;
-                    const lng = position.coords.longitude;
-
-                    console.log('User location:', lat, lng);
-
-                    // Create blue circle marker that stays properly positioned
-                    userLocationMarker = L.circleMarker([lat, lng], {
-                        radius: 8,
-                        fillColor: '#4285f4',
-                        color: '#ffffff',
-                        weight: 3,
-                        fillOpacity: 1,
-                        opacity: 1
-                    }).addTo(map);
-
-                    console.log('User location marker added');
-
-                    // Enable the location button
-                    const locationButton = document.getElementById('goto-location');
-                    locationButton.disabled = false;
-                },
-                function(error) {
-                    console.log('Geolocation error:', error.message);
-
-                    // Disable the location button
-                    const locationButton = document.getElementById('goto-location');
-                    locationButton.disabled = true;
-                },
-                {
-                    enableHighAccuracy: true,
-                    timeout: 10000,
-                    maximumAge: 300000 // 5 minutes
-                }
-            );
-        }
-
-        // Go to user's current location
-        function goToCurrentLocation() {
-            if (userLocationMarker) {
-                const latLng = userLocationMarker.getLatLng();
-                map.setView(latLng, 15); // Zoom to level 15 for street-level view
-            }
-        }
-
-        // Add Google Maps-style double-tap drag zoom functionality
-        function addDoubleTapDragZoom() {
-            let lastTap = 0;
-            let isDoubleTapDragging = false;
-            let startY = 0;
-            let startZoom = 0;
-
-            const mapContainer = map.getContainer();
-
-            mapContainer.addEventListener('touchstart', function(e) {
-                const currentTime = new Date().getTime();
-                const tapLength = currentTime - lastTap;
-
-                if (tapLength < 500 && tapLength > 0 && e.touches.length === 1) {
-                    // Double tap detected
-                    e.preventDefault();
-                    isDoubleTapDragging = true;
-                    startY = e.touches[0].clientY;
-                    startZoom = map.getZoom();
-                    mapContainer.style.touchAction = 'none';
-                }
-                lastTap = currentTime;
-            });
-
-            mapContainer.addEventListener('touchmove', function(e) {
-                if (isDoubleTapDragging && e.touches.length === 1) {
-                    e.preventDefault();
-
-                    const currentY = e.touches[0].clientY;
-                    const deltaY = startY - currentY;
-                    const zoomDelta = deltaY / 100; // Adjust sensitivity
-
-                    const newZoom = Math.max(1, Math.min(18, startZoom + zoomDelta));
-                    map.setZoom(newZoom);
-                }
-            });
-
-            mapContainer.addEventListener('touchend', function(e) {
-                if (isDoubleTapDragging) {
-                    e.preventDefault();
-                    isDoubleTapDragging = false;
-                    mapContainer.style.touchAction = '';
-                }
-            });
-
-            mapContainer.addEventListener('touchcancel', function(e) {
-                isDoubleTapDragging = false;
-                mapContainer.style.touchAction = '';
-            });
-        }
-
-        // Load venues and add markers
-        async function loadVenues() {
-            const loading = document.getElementById('loading');
-            loading.style.display = 'block';
-
-            // Reset active marker reference
-            activeMarker = null;
-
-            // Clear existing markers
-            if (map) {
-                map.eachLayer(function(layer) {
-                    if (layer instanceof L.Marker) {
-                        map.removeLayer(layer);
-                    }
-                });
-            }
-
-            try {
-                const dateParam = selectedDateString ? `?date=${selectedDateString}` : '';
-                console.log('Fetching venues with URL:', `/api/venues${dateParam}`);
-                const response = await fetch(`/api/venues${dateParam}`);
-                const venues = await response.json();
-
-                venues.forEach(venue => {
-                    addVenueMarker(venue);
-                });
-
-                loading.style.display = 'none';
-            } catch (error) {
-                console.error('Error loading venues:', error);
-                loading.textContent = 'Error loading venues';
-            }
-        }
-
-        // Add marker for each venue
-        function addVenueMarker(venue) {
-            if (!venue.latlong) return;
-
-            try {
-                const coords = JSON.parse(venue.latlong);
-                const lat = parseFloat(coords[0]);
-                const lng = parseFloat(coords[1]);
-
-                if (isNaN(lat) || isNaN(lng)) return;
-
-                // Create custom icon for highlighting
-                const defaultIcon = new L.Icon.Default();
-                const highlightedIcon = new L.Icon({
-                    iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
-                    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
-                    iconSize: [25, 41],
-                    iconAnchor: [12, 41],
-                    popupAnchor: [1, -34],
-                    shadowSize: [41, 41]
-                });
-
-                const marker = L.marker([lat, lng], { icon: defaultIcon }).addTo(map);
-
-                // Handle click for mobile and desktop
-                marker.on('click', function(e) {
-                    // Prevent map click event
-                    L.DomEvent.stopPropagation(e);
-
-                    // Reset previous active marker
-                    if (activeMarker && activeMarker !== this) {
-                        activeMarker.setIcon(defaultIcon);
-                    }
-
-                    // Set this as active marker and highlight
-                    activeMarker = this;
-                    this.setIcon(highlightedIcon);
-
-                    // Show venue details in footer
-                    showVenueInFooter(venue);
-                });
-
-            } catch (error) {
-                console.error('Error parsing coordinates for venue:', venue.venue_name, error);
-            }
-        }
-
-        // Show venue details in footer
-        async function showVenueInFooter(venue) {
-            const footer = document.getElementById('show-footer');
-            const footerContent = document.getElementById('footer-content');
-            const dateNav = document.getElementById('date-nav');
-            const locationNav = document.getElementById('location-nav');
-            const show = venue.show;
-
-            let content = `
-                <div class="footer-venue-name">
-                    ${show && show.ticket_url ?
-                        `<a href="${show.ticket_url}" target="_blank" class="venue-link" title="Show Details">${venue.venue_name}</a>` :
-                        venue.venue_name
-                    }
-                </div>`;
-
-            if (show) {
-                const showDate = new Date(show.date).toLocaleDateString('en-US', {
-                    weekday: 'long',
-                    year: 'numeric',
-                    month: 'long',
-                    day: 'numeric',
-                    timeZone: 'America/New_York'
-                });
-
-                content += `<div class="footer-show-date">${showDate}</div>`;
-                content += `<div class="footer-bands" id="footer-bands-loading">Loading bands...</div>`;
-            } else {
-                content += '<div class="footer-show-date">No upcoming shows</div>';
-            }
-
-            footerContent.innerHTML = content;
-            footer.classList.add('visible');
-            dateNav.classList.add('footer-visible');
-            locationNav.classList.add('footer-visible');
-
-            // Load band details if show exists
-            if (show && show.id) {
-                loadShowDetailsForFooter(show.id);
-            }
-        }
-
-        // Load and display detailed show info in footer
-        async function loadShowDetailsForFooter(showId) {
-            try {
-                const response = await fetch(`/api/show/${showId}`);
-                const showDetails = await response.json();
-
-                const bandsElement = document.getElementById('footer-bands-loading');
-                if (!bandsElement) return;
-
-                let bandsHtml = '';
-
-                if (showDetails.bands && showDetails.bands.length > 0) {
-                    showDetails.bands.forEach(band => {
-                        // Only add hover events on desktop devices
-                        const hoverEvents = isMobile() ? '' :
-                            `onmouseenter="checkPreviewAndPlay('${band.name}', 'footer', this)" onmouseleave="stopMusicOnHover()"`;
-
-                        bandsHtml += `<a href="#" onclick="openSpotifyArtist('${band.name}'); return false;" class="band" ${hoverEvents}>
-                            <span class="band-name">${band.name}</span>
-                            <span class="preview-indicator" style="display: none;">📢</span>
-                        </a>`;
-                    });
-                } else {
-                    bandsHtml += '<span class="band">TBA</span>';
-                }
-
-                bandsElement.innerHTML = bandsHtml;
-                bandsElement.id = 'footer-bands'; // Remove loading id
-
-            } catch (error) {
-                console.error('Error loading show details:', error);
-                const bandsElement = document.getElementById('footer-bands-loading');
-                if (bandsElement) {
-                    bandsElement.innerHTML = 'Error loading bands';
-                }
-            }
-        }
-
-        // Hide footer
-        function hideFooter() {
-            const footer = document.getElementById('show-footer');
-            footer.classList.remove('visible');
-        }
-
-        // Close footer and reset active marker
-        function closeFooterAndResetMarker() {
-            hideFooter();
-            const dateNav = document.getElementById('date-nav');
-            const locationNav = document.getElementById('location-nav');
-            dateNav.classList.remove('footer-visible');
-            locationNav.classList.remove('footer-visible');
-            if (activeMarker) {
-                activeMarker.setIcon(new L.Icon.Default());
-                activeMarker = null;
-            }
-        }
-
-        let hoverTimeout;
-
-        // Check for preview and play music on hover
-        async function checkPreviewAndPlay(bandName, venueId, element) {
-            // Clear any existing timeout
-            if (hoverTimeout) {
-                clearTimeout(hoverTimeout);
-            }
-
-            // Add small delay to prevent accidental triggers
-            hoverTimeout = setTimeout(async () => {
-                // Check if preview is available first
-                try {
-                    const response = await fetch(`/api/music/${encodeURIComponent(bandName)}`);
-                    const musicData = await response.json();
-
-                    if (musicData.preview_url) {
-                        // Show megaphone emoji
-                        const indicator = element.querySelector('.preview-indicator');
-                        if (indicator) {
-                            indicator.style.display = 'inline';
-                        }
-
-                        // Play music
-                        playMusic(bandName, venueId, musicData);
-                    }
-                } catch (error) {
-                    console.error('Error checking preview:', error);
-                }
-            }, 300);
-        }
-
-        // Stop music when hover ends
-        function stopMusicOnHover() {
-            if (hoverTimeout) {
-                clearTimeout(hoverTimeout);
-                hoverTimeout = null;
-            }
-
-            // Stop current audio if playing
-            if (currentAudio) {
-                currentAudio.pause();
-                currentAudio = null;
-                console.log('Audio stopped on mouse leave');
-            }
-
-            // Hide all megaphone indicators
-            document.querySelectorAll('.preview-indicator').forEach(indicator => {
-                indicator.style.display = 'none';
-            });
-        }
-
-        // Play music preview using Spotify tracks from database
-        async function playMusic(bandName, venueId, musicData = null) {
-            if (!bandName || !audioEnabled) return;
-
-            // Stop current audio if playing
-            if (currentAudio) {
-                currentAudio.pause();
-                currentAudio = null;
-            }
-
-            try {
-                // Use provided musicData or fetch it
-                if (!musicData) {
-                    const response = await fetch(`/api/music/${encodeURIComponent(bandName)}`);
-                    musicData = await response.json();
-                }
-
-                console.log('Music API response:', musicData);
-
-                if (musicData.preview_url) {
-                    // Create and play audio silently (no text display)
-                    currentAudio = new Audio(musicData.preview_url);
-                    currentAudio.volume = 0.6;
-
-                    currentAudio.play().then(() => {
-                        console.log('Audio started playing successfully');
-                    }).catch(error => {
-                        console.error('Audio play failed:', error);
-                    });
-
-                    // Clear when audio ends
-                    currentAudio.addEventListener('ended', () => {
-                        currentAudio = null;
-                    });
-
-                    // Auto-clear after 30 seconds
-                    setTimeout(() => {
-                        if (currentAudio) {
-                            currentAudio.pause();
-                            currentAudio = null;
-                        }
-                    }, 32000);
-                }
-
-            } catch (error) {
-                console.error('Error playing music:', error);
-            }
-        }
-
-        let audioEnabled = false;
-        let selectedDateString = null;
-
-        // Open Spotify artist page
-        async function openSpotifyArtist(bandName) {
-            try {
-                // Try to get the Spotify artist ID first
-                const response = await fetch(`/api/spotify-artist/${encodeURIComponent(bandName)}`);
-                const data = await response.json();
-
-                if (data.success && data.artist_id) {
-                    // Open direct artist page
-                    window.open(`https://open.spotify.com/artist/${data.artist_id}`, '_blank');
-                } else {
-                    // Fallback to search
-                    window.open(`https://open.spotify.com/search/${encodeURIComponent(bandName)}`, '_blank');
-                }
-            } catch (error) {
-                console.error('Error getting Spotify artist:', error);
-                // Fallback to search
-                window.open(`https://open.spotify.com/search/${encodeURIComponent(bandName)}`, '_blank');
-            }
-        }
-
-        // Initialize date selector
-        function initDateSelector() {
-            const dateSelect = document.getElementById('date-select');
-
-            // Get current date in Eastern Time (where the shows are happening)
-            const now = new Date();
-            const easternTime = new Date(now.toLocaleString("en-US", {timeZone: "America/New_York"}));
-
-            console.log('System time:', now.toISOString());
-            console.log('Eastern time:', easternTime);
-            console.log('System timezone offset:', now.getTimezoneOffset());
-
-            // Create date string manually to avoid timezone issues
-            const todayString = easternTime.getFullYear() + '-' +
-                               String(easternTime.getMonth() + 1).padStart(2, '0') + '-' +
-                               String(easternTime.getDate()).padStart(2, '0');
-
-            console.log('Today string calculated:', todayString);
-
-            // Generate date options starting from Eastern "today"
-            for (let i = 0; i < 8; i++) {
-                const futureDate = new Date(easternTime);
-                futureDate.setDate(easternTime.getDate() + i);
-
-                const dateString = futureDate.getFullYear() + '-' +
-                                  String(futureDate.getMonth() + 1).padStart(2, '0') + '-' +
-                                  String(futureDate.getDate()).padStart(2, '0');
-
-                const option = document.createElement('option');
-                option.value = dateString;
-                option.textContent = i === 0 ? 'Today' :
-                                   i === 1 ? 'Tomorrow' :
-                                   futureDate.toLocaleDateString('en-US', {
-                                       weekday: 'short',
-                                       month: 'short',
-                                       day: 'numeric',
-                                       timeZone: 'America/New_York'
-                                   });
-
-                if (i === 0) {
-                    option.selected = true;
-                    selectedDateString = option.value;
-                    console.log('Initial selectedDateString set to:', selectedDateString);
-                }
-                dateSelect.appendChild(option);
-            }
-
-            dateSelect.addEventListener('change', function() {
-                selectedDateString = this.value; // Keep as string (YYYY-MM-DD)
-                console.log('Date picker changed to:', selectedDateString);
-                updateNavButtons();
-                loadVenues(); // Reload venues for selected date
-            });
-
-            // Initialize navigation buttons
-            initDateNavigation();
-        }
-
-        // Initialize date navigation buttons
-        function initDateNavigation() {
-            const prevButton = document.getElementById('prev-date');
-            const nextButton = document.getElementById('next-date');
-            const dateSelect = document.getElementById('date-select');
-
-            prevButton.addEventListener('click', function() {
-                const currentIndex = dateSelect.selectedIndex;
-                if (currentIndex > 0) {
-                    closeFooterAndResetMarker();
-                    dateSelect.selectedIndex = currentIndex - 1;
-                    selectedDateString = dateSelect.value;
-                    console.log('Prev button - date changed to:', selectedDateString);
-                    updateNavButtons();
-                    loadVenues();
-                }
-            });
-
-            nextButton.addEventListener('click', function() {
-                const currentIndex = dateSelect.selectedIndex;
-                if (currentIndex < dateSelect.options.length - 1) {
-                    closeFooterAndResetMarker();
-                    dateSelect.selectedIndex = currentIndex + 1;
-                    selectedDateString = dateSelect.value;
-                    console.log('Next button - date changed to:', selectedDateString);
-                    updateNavButtons();
-                    loadVenues();
-                }
-            });
-
-            updateNavButtons();
-        }
-
-        // Update navigation button states
-        function updateNavButtons() {
-            const prevButton = document.getElementById('prev-date');
-            const nextButton = document.getElementById('next-date');
-            const dateSelect = document.getElementById('date-select');
-            const currentIndex = dateSelect.selectedIndex;
-
-            prevButton.disabled = currentIndex === 0;
-            nextButton.disabled = currentIndex === dateSelect.options.length - 1;
-        }
-
-        // Function to enter main view
-        function enterMainView() {
-            audioEnabled = true;
-            document.getElementById('start-screen').style.display = 'none';
-            document.getElementById('date-selector').style.display = 'block';
-            document.getElementById('date-nav').style.display = 'flex';
-            document.getElementById('location-nav').style.display = 'block';
-        }
-
-        // Initialize everything when page loads
-        document.addEventListener('DOMContentLoaded', function() {
-            // Initialize map immediately for blur effect
-            initMap();
-            initDateSelector();
-            loadVenues();
-
-            const startScreen = document.getElementById('start-screen');
-
-            // Handle click anywhere on start screen
-            startScreen.addEventListener('click', enterMainView);
-
-            // Handle footer close button
-            document.getElementById('footer-close').addEventListener('click', function() {
-                closeFooterAndResetMarker();
-            });
-
-            // Handle location button click
-            document.getElementById('goto-location').addEventListener('click', function() {
-                closeFooterAndResetMarker();
-                goToCurrentLocation();
-            });
-
-            // Handle ESC key to close footer
-            document.addEventListener('keydown', function(e) {
-                if (e.key === 'Escape') {
-                    const footer = document.getElementById('show-footer');
-                    if (footer.classList.contains('visible')) {
-                        closeFooterAndResetMarker();
-                    }
-                }
-            });
-        });
-    </script>
+        <div class="player"></div>
+      </li>`).join('');
+
+    if (state.playing) openPlayer(state.playing.show, state.playing.artist, false);
+    return dayShows;
+  }
+
+  // Markers and camera moves work before the map style finishes loading, so
+  // nothing here waits on the map
+  function render({ fit = false } = {}) {
+    const dayShows = renderList();
+    renderMarkers(dayShows, fit);
+    syncUrl();
+  }
+
+  function openPlayer(showId, artist, toggle = true) {
+    document.querySelectorAll('.player').forEach(p => { p.innerHTML = ''; });
+    document.querySelectorAll('.band[aria-pressed="true"]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+    if (toggle && state.playing && state.playing.show === showId && state.playing.artist === artist) {
+      state.playing = null;
+      return;
+    }
+    const li = els.list.querySelector(`.show[data-id="${showId}"]`);
+    if (!li) { state.playing = null; return; }
+    state.playing = { show: showId, artist };
+    li.querySelector(`.band[data-artist="${CSS.escape(artist)}"]`)?.setAttribute('aria-pressed', 'true');
+    li.querySelector('.player').innerHTML =
+      `<iframe src="https://open.spotify.com/embed/artist/${encodeURIComponent(artist)}?theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy" title="Spotify player"></iframe>`;
+  }
+
+  function selectVenue(name) {
+    state.venue = name;
+    renderList();
+    paintMarkers();
+    syncUrl();
+    els.list.scrollTop = 0;
+    const m = name && markers.get(name);
+    if (m) map.easeTo({ center: [m.lng, m.lat], zoom: Math.max(map.getZoom(), 13), duration: 500 });
+  }
+
+  // Events
+  els.days.addEventListener('click', (e) => {
+    const btn = e.target.closest('.day');
+    if (!btn || btn.dataset.day === state.day) return;
+    state.day = btn.dataset.day;
+    state.venue = null;
+    state.playing = null;
+    renderDays();
+    render({ fit: true });
+    els.list.scrollTop = 0;
+  });
+
+  let qTimer;
+  els.q.addEventListener('input', () => {
+    clearTimeout(qTimer);
+    qTimer = setTimeout(() => { state.q = els.q.value.trim(); render(); }, 120);
+  });
+
+  els.chip.addEventListener('click', () => selectVenue(null));
+
+  els.list.addEventListener('click', (e) => {
+    const band = e.target.closest('button.band');
+    if (band) return openPlayer(Number(band.dataset.show), band.dataset.artist);
+    const venue = e.target.closest('.venue');
+    if (venue) return selectVenue(venue.dataset.venue);
+  });
+
+  els.list.addEventListener('mouseover', (e) => {
+    const li = e.target.closest('.show');
+    markers.forEach((m, name) => m.el.classList.toggle('hl', !!li && name === li.dataset.venue));
+  });
+  els.list.addEventListener('mouseleave', () => markers.forEach(m => m.el.classList.remove('hl')));
+
+  map.on('click', () => { if (state.venue) selectVenue(null); });
+
+  // Load
+  fetch('/api/shows')
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(data => {
+      const tonight = nightOf(Date.now());
+      state.shows = data.shows
+        .map(s => ({ ...s, night: nightOf(s.date) }))
+        .filter(s => s.night >= tonight);
+      state.days = [...new Set(state.shows.map(s => s.night))].sort();
+      if (data.playlist_url) { els.playlist.href = data.playlist_url; els.playlist.hidden = false; }
+
+      if (!state.days.length) {
+        els.summary.textContent = '';
+        els.list.innerHTML = '<li class="empty">No upcoming shows listed right now. Check back tomorrow.</li>';
+        return;
+      }
+      if (!state.days.includes(state.day)) state.day = state.days[0];
+      if (state.venue && !state.shows.some(s => s.night === state.day && s.venue === state.venue)) state.venue = null;
+      renderDays();
+      render({ fit: !state.venue });
+      if (state.venue) selectVenue(state.venue);
+    })
+    .catch(() => {
+      els.summary.textContent = '';
+      els.list.innerHTML = '<li class="empty">Couldn’t load shows. Try refreshing.</li>';
+    });
+  </script>
 </body>
 </html>
