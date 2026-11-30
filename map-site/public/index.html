@@ -45,15 +45,15 @@
     .filters { display: flex; gap: 8px; padding: 4px 20px 8px; }
     #q { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 12px; font: inherit; font-size: 14px; }
     #q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-    #venue-chip { display: none; align-items: center; gap: 6px; max-width: 55%; padding: 0 10px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; }
-    #venue-chip.on { display: flex; }
-    #venue-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     #summary { margin: 0; padding: 4px 20px 10px; font-size: 13px; color: var(--muted); }
-    #list { list-style: none; margin: 0; padding: 0 0 24px; overflow-y: auto; flex: 1; min-height: 0; }
+    #list { position: relative; list-style: none; margin: 0; padding: 0 0 24px; overflow-y: auto; flex: 1; min-height: 0; }
 
     .show { display: grid; grid-template-columns: 64px 1fr; gap: 0 12px; padding: 14px 20px; border-top: 1px solid var(--line); }
     .show.hl { background: var(--hover); }
+    .show.active { box-shadow: inset 3px 0 0 var(--accent); }
+    @keyframes flash { from { background: #2a2a20; } to { background: transparent; } }
+    .show.flash { animation: flash 1.2s ease-out; }
     .when { font-size: 13px; font-weight: 600; color: var(--accent); padding-top: 2px; font-variant-numeric: tabular-nums; }
     .venue { display: block; font-size: 13px; color: var(--muted); text-align: left; margin-bottom: 6px; }
     .venue:hover { color: var(--text); text-decoration: underline; }
@@ -80,8 +80,7 @@
 
     .pin { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 7px; border-radius: 13px; background: #2b2b33; border: 2px solid var(--text); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.5); transition: transform .12s; }
     .pin:hover, .pin.hl { transform: scale(1.18); background: var(--accent); color: var(--accent-ink); border-color: var(--accent); z-index: 2; }
-    .pin.sel { background: var(--accent); color: var(--accent-ink); border-color: #fff; transform: scale(1.25); }
-    .pin.dim { opacity: .35; }
+    .pin.active { background: var(--accent); color: var(--accent-ink); border-color: #fff; transform: scale(1.25); z-index: 3; }
     .maplibregl-popup-content { background: var(--panel); color: var(--text); border-radius: 10px; padding: 8px 12px; font-size: 13px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
     .maplibregl-popup-tip { border-top-color: var(--panel) !important; border-bottom-color: var(--panel) !important; }
 
@@ -105,7 +104,6 @@
       <nav id="days" role="tablist" aria-label="Day"></nav>
       <div class="filters">
         <input id="q" type="search" placeholder="Search bands or venues" autocomplete="off" aria-label="Search bands or venues">
-        <button id="venue-chip" title="Show every venue"><span></span>✕</button>
       </div>
       <p id="summary">Loading shows…</p>
       <ol id="list"></ol>
@@ -130,11 +128,11 @@
   const els = {
     days: document.getElementById('days'), list: document.getElementById('list'),
     summary: document.getElementById('summary'), q: document.getElementById('q'),
-    chip: document.getElementById('venue-chip'), playlist: document.getElementById('playlist'),
+    playlist: document.getElementById('playlist'),
   };
 
   const params = new URLSearchParams(location.search);
-  const state = { shows: [], days: [], day: params.get('day'), venue: params.get('venue'), q: '' };
+  const state = { shows: [], days: [], day: params.get('day'), q: '' };
   const markers = new Map(); // venue name -> { marker, el, count }
 
   const map = new maplibregl.Map({
@@ -171,7 +169,6 @@
   function syncUrl() {
     const p = new URLSearchParams();
     if (state.day && state.day !== state.days[0]) p.set('day', state.day);
-    if (state.venue) p.set('venue', state.venue);
     history.replaceState(null, '', p.toString() ? '?' + p : location.pathname);
   }
 
@@ -198,7 +195,9 @@
       el.className = 'pin';
       el.textContent = v.count;
       el.setAttribute('aria-label', `${name}, ${v.count} show${v.count > 1 ? 's' : ''}`);
-      el.addEventListener('click', (e) => { e.stopPropagation(); selectVenue(state.venue === name ? null : name); });
+      el.addEventListener('click', (e) => { e.stopPropagation(); scrollToVenue(name); });
+      // Don't take focus on a mouse click: browsers scroll to show focused elements
+      el.addEventListener('mousedown', (e) => e.preventDefault());
       el.addEventListener('mouseenter', () => hoverPopup.setLngLat([v.lng, v.lat]).setHTML(esc(name)).addTo(map));
       el.addEventListener('mouseleave', () => hoverPopup.remove());
       const marker = new maplibregl.Marker({ element: el }).setLngLat([v.lng, v.lat]).addTo(map);
@@ -209,22 +208,12 @@
       byVenue.forEach(v => b.extend([v.lng, v.lat]));
       map.fitBounds(b, { padding: 60, maxZoom: 13.5, duration: 600 });
     }
-    paintMarkers();
-  }
-
-  function paintMarkers() {
-    markers.forEach((m, name) => {
-      m.el.classList.toggle('sel', name === state.venue);
-      m.el.classList.toggle('dim', !!state.venue && name !== state.venue);
-    });
+    focused = null;
   }
 
   function renderList() {
     const dayShows = state.shows.filter(s => s.night === state.day && matchesQuery(s));
-    const shown = state.venue ? dayShows.filter(s => s.venue === state.venue) : dayShows;
-
-    els.chip.classList.toggle('on', !!state.venue);
-    els.chip.querySelector('span').textContent = state.venue || '';
+    const shown = dayShows;
 
     const venues = new Set(shown.map(s => s.venue)).size;
     els.summary.textContent = shown.length
@@ -262,14 +251,63 @@
   }
 
 
-  function selectVenue(name) {
-    state.venue = name;
-    renderList();
-    paintMarkers();
-    syncUrl();
-    els.list.scrollTop = 0;
-    const m = name && markers.get(name);
-    if (m) map.easeTo({ center: [m.lng, m.lat], zoom: Math.max(map.getZoom(), 13), duration: 500 });
+  // --- List and map in step -------------------------------------------------
+  // On desktop, scrolling the list moves the map to the venue of the show at the
+  // top. Clicking a pin scrolls the list to that venue's first show.
+  const wide = matchMedia('(min-width: 761px)');
+  let focused = null;    // venue the map is showing
+  let quiet = false;     // our own scrolling is under way: don't follow it
+  let quietTimer;
+
+  // Hold off following the list until a scroll we started has finished
+  function quietScroll() {
+    quiet = true;
+    clearTimeout(quietTimer);
+    const done = () => { clearTimeout(quietTimer); quiet = false; };
+    els.list.addEventListener('scrollend', done, { once: true });
+    quietTimer = setTimeout(done, 2500); // browsers without scrollend
+  }
+
+  function setActiveShow(li) {
+    els.list.querySelectorAll('.show.active').forEach(x => { if (x !== li) x.classList.remove('active'); });
+    li?.classList.add('active');
+  }
+
+  function focusVenue(name) {
+    if (!name || name === focused) return;
+    focused = name;
+    markers.forEach((m, n) => m.el.classList.toggle('active', n === name));
+    const m = markers.get(name);
+    // Close enough to see the neighborhood, unless already zoomed in further
+    if (m) map.easeTo({ center: [m.lng, m.lat], zoom: Math.max(map.getZoom(), 14), duration: 450 });
+  }
+
+  function topShow() {
+    const top = els.list.getBoundingClientRect().top + 24;
+    return [...els.list.querySelectorAll('.show')].find(li => li.getBoundingClientRect().bottom > top);
+  }
+
+  let scrollFrame;
+  els.list.addEventListener('scroll', () => {
+    if (!wide.matches || quiet) return;
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = requestAnimationFrame(() => {
+      const li = topShow();
+      if (!li) return;
+      setActiveShow(li);
+      focusVenue(li.dataset.venue);
+    });
+  }, { passive: true });
+
+  function scrollToVenue(name) {
+    const li = els.list.querySelector(`.show[data-venue="${CSS.escape(name)}"]`);
+    if (!li) return;
+    const top = li.getBoundingClientRect().top - els.list.getBoundingClientRect().top + els.list.scrollTop;
+    if (Math.abs(top - els.list.scrollTop) > 1) quietScroll();
+    els.list.scrollTo({ top, behavior: 'smooth' });
+    setActiveShow(li);
+    focusVenue(name);
+    li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash');
   }
 
   // --- Hover previews ---------------------------------------------------------
@@ -339,10 +377,10 @@
     const btn = e.target.closest('.day');
     if (!btn || btn.dataset.day === state.day) return;
     state.day = btn.dataset.day;
-    state.venue = null;
     renderDays();
-    render({ fit: true });
+    if (els.list.scrollTop) quietScroll(); // keep the whole-day view the fit gives
     els.list.scrollTop = 0;
+    render({ fit: true });
   });
 
   let qTimer;
@@ -350,8 +388,6 @@
     clearTimeout(qTimer);
     qTimer = setTimeout(() => { state.q = els.q.value.trim(); render(); }, 120);
   });
-
-  els.chip.addEventListener('click', () => selectVenue(null));
 
   els.list.addEventListener('click', (e) => {
     const band = e.target.closest('button.band');
@@ -364,7 +400,7 @@
       return;
     }
     const venue = e.target.closest('.venue');
-    if (venue) return selectVenue(venue.dataset.venue);
+    if (venue) { setActiveShow(venue.closest('.show')); focused = null; return focusVenue(venue.dataset.venue); }
   });
 
   els.list.addEventListener('mouseover', (e) => {
@@ -372,8 +408,6 @@
     markers.forEach((m, name) => m.el.classList.toggle('hl', !!li && name === li.dataset.venue));
   });
   els.list.addEventListener('mouseleave', () => markers.forEach(m => m.el.classList.remove('hl')));
-
-  map.on('click', () => { if (state.venue) selectVenue(null); });
 
   // Load
   fetch('/api/shows')
@@ -393,10 +427,10 @@
         return;
       }
       if (!state.days.includes(state.day)) state.day = state.days[0];
-      if (state.venue && !state.shows.some(s => s.night === state.day && s.venue === state.venue)) state.venue = null;
       renderDays();
-      render({ fit: !state.venue });
-      if (state.venue) selectVenue(state.venue);
+      render({ fit: true });
+      // Old links with ?venue= jump to that venue
+      if (params.get('venue')) scrollToVenue(params.get('venue'));
     })
     .catch(() => {
       els.summary.textContent = '';
