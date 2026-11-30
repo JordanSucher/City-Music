@@ -84,6 +84,12 @@
     .maplibregl-popup-content { background: var(--panel); color: var(--text); border-radius: 10px; padding: 8px 12px; font-size: 13px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
     .maplibregl-popup-tip { border-top-color: var(--panel) !important; border-bottom-color: var(--panel) !important; }
 
+    /* Desktop: the list moves one show at a time and never rests between two */
+    @media (min-width: 761px) {
+      #list { scroll-snap-type: y mandatory; }
+      .show { scroll-snap-align: start; scroll-snap-stop: always; }
+    }
+
     @media (max-width: 760px) {
       #app { grid-template-columns: minmax(0, 1fr); grid-template-rows: 40vh 1fr; grid-template-rows: 40dvh 1fr; }
       #map { grid-row: 1; }
@@ -238,8 +244,18 @@
         </div>
       </li>`).join('');
 
+    padForLastShow();
     return dayShows;
   }
+
+  // Room below the last show, so it too can scroll up to the top of the list
+  function padForLastShow() {
+    const last = els.list.querySelector('.show:last-of-type');
+    els.list.style.paddingBottom = wide.matches && last
+      ? `${Math.max(24, els.list.clientHeight - last.offsetHeight)}px`
+      : '';
+  }
+  addEventListener('resize', padForLastShow);
 
   // Markers and camera moves work before the map style finishes loading, so
   // nothing here waits on the map
